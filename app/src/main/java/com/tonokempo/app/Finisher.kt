@@ -62,15 +62,10 @@ object Finisher {
     }
 
     fun addClicks(out: ByteArray, sampleRate: Int, channels: Int, startFrame: Long, frames: Int, c: ClickSpec) {
-        val len = (0.04 * sampleRate).toInt()
-        val normal = FloatArray(len) { n ->
-            val t = n / sampleRate.toFloat()
-            (sin(2.0 * PI * 1000.0 * t) * exp(-t / 0.008)).toFloat()
-        }
-        val accent = FloatArray(len) { n ->
-            val t = n / sampleRate.toFloat()
-            (sin(2.0 * PI * 1500.0 * t) * exp(-t / 0.008)).toFloat()
-        }
+        val len = (0.06 * sampleRate).toInt()
+        // Clic con la senoide saturada: tiene mucha más energía (suena más fuerte) con el mismo pico
+        val normal = clickTable(sampleRate, len, 1200.0)
+        val accent = clickTable(sampleRate, len, 1800.0)
         val bpf = 2 * channels
 
         for (i in c.times.indices) {
@@ -78,7 +73,7 @@ object Finisher {
             if (pos >= frames || pos + len <= 0) continue
             val isAccent = c.accent[i]
             val table = if (isAccent) accent else normal
-            val amp = (if (isAccent) 0.54f else 0.36f) * c.gain * 32767f
+            val amp = (if (isAccent) 0.8f else 0.5f) * c.gain * 32767f
             for (n in 0 until len) {
                 val idx = pos + n
                 if (idx < 0 || idx >= frames) continue
@@ -87,11 +82,34 @@ object Finisher {
                 for (ch in 0 until channels) {
                     val o = base + ch * 2
                     val cur = (out[o].toInt() and 0xFF) or (out[o + 1].toInt() shl 8)
-                    val v = (cur + add).coerceIn(-32768, 32767)
+                    val v = softLimit(cur + add)
                     out[o] = v.toByte()
                     out[o + 1] = (v shr 8).toByte()
                 }
             }
         }
+    }
+
+    private fun clickTable(sampleRate: Int, len: Int, freq: Double): FloatArray {
+        val drive = 2.5
+        val norm = tanh(drive)
+        return FloatArray(len) { n ->
+            val t = n / sampleRate.toDouble()
+            val x = sin(2.0 * PI * freq * t) * exp(-t / 0.012)
+            (tanh(drive * x) / norm).toFloat()
+        }
+    }
+
+    /** Suma de la canción y el clic: por encima del 80 % del máximo se suaviza en vez de recortar de golpe. */
+    private fun softLimit(v: Int): Int {
+        val knee = 0.8f
+        val room = 1f - knee
+        val x = v / 32768f
+        val a = abs(x)
+        val y = if (a > knee) {
+            val m = knee + room * tanh((a - knee) / room)
+            if (x < 0) -m else m
+        } else x
+        return (y * 32767f).roundToInt().coerceIn(-32768, 32767)
     }
 }

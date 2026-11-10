@@ -893,7 +893,7 @@ class MainActivity : AppCompatActivity() {
             )
 
             clickPanel.addView(text("Volumen del metrónomo", MR.style.TextAppearance_Material3_LabelLarge), lp(14))
-            sliderClick = slider(0f, 200f, 5f, 100f) { "${it.toInt()}%" }
+            sliderClick = slider(0f, 400f, 5f, 100f) { "${it.toInt()}%" }
             clickPanel.addView(sliderClick)
 
             clickPanel.addView(text("Dónde está el 1", MR.style.TextAppearance_Material3_LabelLarge), lp(14))
