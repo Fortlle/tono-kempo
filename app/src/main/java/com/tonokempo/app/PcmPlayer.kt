@@ -20,6 +20,10 @@ class PcmPlayer(private val onFinished: () -> Unit) {
     @Volatile private var seekTo = -1
     @Volatile private var paused = false
     @Volatile private var alive = false
+    private var scratch = ByteArray(0)
+
+    /** Volumen en vivo (1.0 = original, hasta 2.0). Se aplica al enviar el audio, con un pequeño retraso. */
+    @Volatile var gain = 1f
 
     val isActive: Boolean get() = alive
     val isPaused: Boolean get() = alive && paused
@@ -102,7 +106,15 @@ class PcmPlayer(private val onFinished: () -> Unit) {
                     break
                 }
                 val n = min(chunk, data.size - p)
-                val w = t.write(data, p, n)
+                val g = gain
+                val w = if (g == 1f) {
+                    t.write(data, p, n)
+                } else {
+                    if (scratch.size < n) scratch = ByteArray(n)
+                    System.arraycopy(data, p, scratch, 0, n)
+                    Finisher.applyGain(scratch, g, n)
+                    t.write(scratch, 0, n)
+                }
                 if (w < 0) break
                 if (seekTo < 0) pos = p + w
             }

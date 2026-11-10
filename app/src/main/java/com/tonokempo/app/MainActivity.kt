@@ -149,6 +149,8 @@ class MainActivity : AppCompatActivity() {
     private var stemsMode = true
     private var engineKempo = false
     private val useDbn = false
+    private var snapInteger = true
+    private var anchorByUser = false
     private var barChoice = 0      // 0 = automático, si no: tiempos por compás
     private var accentShift = 0    // cuántos golpes se mueve el acento
     private var anchorOverride: Double? = null  // segundos de la canción original donde está el 1
@@ -667,23 +669,10 @@ class MainActivity : AppCompatActivity() {
 
         // ---- Volumen (plegado) ----
         val (vCard, _) = collapsibleCard("Volumen", false, { volumeSummary() }) {
-            addView(muted("Se aplica al escuchar y al guardar. Por encima de 100 % se suaviza el pico para evitar distorsión."), lp(4))
-
-            val masterRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            masterRow.addView(
-                text("General", MR.style.TextAppearance_Material3_BodyMedium),
-                LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(
+                muted("El volumen general está en la barra de abajo y vale en las dos páginas. Aquí va el de cada pista, que necesita separar las pistas. Por encima de 100 % se suaviza el pico para evitar distorsión."),
+                lp(4)
             )
-            sliderMaster = slider(0f, 200f, 5f, 100f) { "${it.toInt()}%" }
-            masterRow.addView(sliderMaster, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(masterRow, lp(4))
-
-            val stemTitle = muted("Por pista (necesita separar las pistas)")
-            addView(stemTitle, lp(12))
-            stemsOnly.add(stemTitle)
 
             volSliders = listOf("Voz", "Batería", "Bajo", "Otros").map { name ->
                 val row = LinearLayout(this@MainActivity).apply {
@@ -701,6 +690,7 @@ class MainActivity : AppCompatActivity() {
                 s
             }
         }
+        stemsOnly.add(vCard)
         root.addView(vCard, lp(12))
 
         // ---- Fragmento (plegado) ----
@@ -745,6 +735,20 @@ class MainActivity : AppCompatActivity() {
             addView(txtTempo, lp(6))
 
             tempoPanel = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+
+            val switchInt = MaterialSwitch(this@MainActivity).apply {
+                text = "BPM entero cuando sea posible"
+                isChecked = true
+            }
+            switchInt.setOnCheckedChangeListener { _, checked ->
+                snapInteger = checked
+                redecodeBeats()
+            }
+            tempoPanel.addView(switchInt, lp(12))
+            tempoPanel.addView(
+                muted("Casi todas las canciones usan BPM enteros. Si los BPM medidos están cerca de un entero y la rejilla encaja casi igual de bien, se redondean."),
+                lp(2)
+            )
 
             tempoPanel.addView(
                 text("Tempo original (corrígelo si la detección se equivocó)", MR.style.TextAppearance_Material3_LabelLarge),
@@ -1005,6 +1009,16 @@ class MainActivity : AppCompatActivity() {
         row.addView(btnStop, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
         row.addView(btnSave, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f).apply { marginStart = dp(4) })
         inner.addView(row)
+
+        val volRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        volRow.addView(muted("Volumen"), LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT))
+        sliderMaster = slider(0f, 200f, 5f, 100f) { "${it.toInt()}%" }
+        sliderMaster.addOnChangeListener { _, v, _ -> player.gain = v / 100f }
+        volRow.addView(sliderMaster, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        inner.addView(volRow, lp(2))
 
         sliderPos = Slider(this).apply {
             valueFrom = 0f
@@ -1304,6 +1318,7 @@ class MainActivity : AppCompatActivity() {
         beatAnalysis = null
         accentShift = 0
         anchorOverride = null
+        anchorByUser = false
         phaseMs = 0
         playingRendered = null
         envMix = null
@@ -1434,6 +1449,7 @@ class MainActivity : AppCompatActivity() {
             an.bpm, an.meter
         )
         anchorOverride = null
+        anchorByUser = false
         phaseMs = 0
         updateAnchorText()
         setBpmText(editBpmOrig, an.bpm)
@@ -1454,7 +1470,7 @@ class MainActivity : AppCompatActivity() {
                         ui.post { setStatus("Descargando modelo de tempo… ${(p * 100).toInt()}%", p) }
                     }
                 }
-                val an = BeatTracker.analyze(ctx, a, meters(), useDbn, cancelFlag) { p ->
+                val an = BeatTracker.analyze(ctx, a, meters(), useDbn, snapInteger, cancelFlag) { p ->
                     ui.post { setStatus("Detectando tempo… ${(p * 100).toInt()}%", p) }
                 }
                 ui.post {
@@ -1466,7 +1482,13 @@ class MainActivity : AppCompatActivity() {
                     txtShift.text = "0"
                     updateTempoPanel()
                     showAnalysis(an)
-                    setBusy(false, if (an.bpm <= 0.0) "Sin resultado de tempo" else "Tempo detectado")
+                    val aligned = an.bpm > 0.0 && autoAlignPhase()
+                    setBusy(
+                        false,
+                        if (an.bpm <= 0.0) "Sin resultado de tempo"
+                        else if (aligned) "Tempo detectado y alineado con la música"
+                        else "Tempo detectado. Revisa la gráfica"
+                    )
                 }
             } catch (e: CancelledException) {
                 ui.post { setBusy(false, "Cancelado") }
@@ -1552,7 +1574,9 @@ class MainActivity : AppCompatActivity() {
             txtAnchor.text = "Detecta el tempo primero."
         } else {
             val anchor = anchorOverride ?: an.gridT0
-            val who = if (anchorOverride != null) "puesto por ti" else "automático, puede estar mal"
+            val who = if (anchorByUser) "puesto por ti"
+            else if (anchorOverride != null) "alineado automáticamente con la música"
+            else "automático, puede estar mal"
             txtAnchor.text = "El 1 está en ${fmtSeconds(anchor)} ($who)."
         }
         txtPhase.text = String.format(Locale.US, "%+d ms", phaseMs)
@@ -1576,9 +1600,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun resetSync() {
         anchorOverride = null
+        anchorByUser = false
         phaseMs = 0
         accentShift = 0
         txtShift.text = "0"
+        autoAlignPhase()
         updateAnchorText()
         updateSummaries()
     }
@@ -1589,6 +1615,7 @@ class MainActivity : AppCompatActivity() {
         val onset = currentOnset()
         val snapped = if (onset != null) SyncAnalyzer.snapOnset(onset, t, 40) else t
         anchorOverride = snapped
+        anchorByUser = true
         phaseMs = 0
         accentShift = 0
         txtShift.text = "0"
@@ -1627,6 +1654,7 @@ class MainActivity : AppCompatActivity() {
         var anchor = if (best >= 0) best / 50.0 else maxOf(0.0, tOrig - 0.12)
         currentOnset()?.let { anchor = SyncAnalyzer.snapOnset(it, anchor, 30) }
         anchorOverride = anchor
+        anchorByUser = true
         phaseMs = 0
         accentShift = 0
         txtShift.text = "0"
@@ -1634,6 +1662,48 @@ class MainActivity : AppCompatActivity() {
         updateAnchorText()
         updateSummaries()
         setStatus("Marcaste el 1 en ${fmtSeconds(anchor)}. Revisa la gráfica y vuelve a reproducir.")
+    }
+
+    /** Vuelve a calcular el tempo con las opciones actuales (sin repetir el modelo, es instantáneo). */
+    private fun redecodeBeats() {
+        val an = beatAnalysis ?: return
+        if (busy) return
+        val re = BeatTracker.decode(an.beatProb, an.downProb, meters(), useDbn, snapInteger)
+        beatAnalysis = re
+        accentShift = 0
+        txtShift.text = "0"
+        showAnalysis(re)
+        if (re.bpm > 0.0) autoAlignPhase()
+        updateTempoPanel()
+    }
+
+    /**
+     * Mueve el 1 y los clics para que caigan sobre los ataques de la música, sin cambiar los BPM.
+     * Usa la batería si ya se separaron las pistas. Solo actúa si el 1 no lo puso el usuario ni hay ajustes
+     * manuales, y se queda con el cambio únicamente si más clics caen a ±10 ms.
+     */
+    private fun autoAlignPhase(): Boolean {
+        val a = audio ?: return false
+        if (beatAnalysis == null || anchorByUser || phaseMs != 0) return false
+        val onset = onsetDrums ?: onsetMix ?: return false
+        val before = computeGrid(a) ?: return false
+        if (before.baseCount < 8) return false
+        val r0 = SyncAnalyzer.analyze(onset, DoubleArray(before.baseCount) { before.times[it] })
+        if (!r0.usable) return false
+
+        val oldAnchor = anchorOverride
+        anchorOverride = before.anchor + r0.medianMs / 1000.0
+        val after = computeGrid(a)
+        val r1 = if (after != null && after.baseCount >= 8) {
+            SyncAnalyzer.analyze(onset, DoubleArray(after.baseCount) { after.times[it] })
+        } else null
+        if (r1 != null && r1.usable && r1.within10 >= r0.within10) {
+            updateAnchorText()
+            updateSummaries()
+            return true
+        }
+        anchorOverride = oldAnchor
+        return false
     }
 
     /** Mide cuánto se desvían los clics del tramo base respecto de los ataques de la música. */
@@ -1672,6 +1742,7 @@ class MainActivity : AppCompatActivity() {
         if (!r.usable) return
         val corrAtAnchor = (r.interceptMs + r.slopeMsPerBeat * info.kA) / 1000.0
         anchorOverride = info.anchorEff + corrAtAnchor
+        anchorByUser = true
         phaseMs = 0
         val newStep = info.step + r.slopeMsPerBeat / 1000.0
         if (newStep > 0.05) setBpmText(editBpmOrig, 60.0 / newStep)
@@ -1793,7 +1864,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Lee fragmento, volúmenes y metrónomo; los tiempos se convierten al audio resultante. */
-    private fun buildOutSettings(a: DecodedAudio, ratio: Double, previewMs: Long?): OutSettings? {
+    private fun buildOutSettings(a: DecodedAudio, ratio: Double, previewMs: Long?, bakeMaster: Boolean): OutSettings? {
         val s = parseTimeMs(editStart.text.toString())
         val e = parseTimeMs(editEnd.text.toString())
         if (s == TIME_INVALID || e == TIME_INVALID) {
@@ -1823,7 +1894,8 @@ class MainActivity : AppCompatActivity() {
         // Las pistas solo cuentan en el modo de pistas.
         val v = volSliders.map { if (stemsMode) it.value / 100f else 1f }
         val gains = floatArrayOf(v[1], v[2], v[3], v[0])
-        val master = sliderMaster.value / 100f
+        // Al reproducir, el volumen general se aplica en vivo; al guardar, queda dentro del archivo
+        val master = if (bakeMaster) sliderMaster.value / 100f else 1f
         val rangeKey = "${editStart.text.toString().trim()}|${editEnd.text.toString().trim()}|${previewMs ?: 0}"
         return OutSettings(gains, master, startOut, endOut, buildClick(a, ratio), rangeKey)
     }
@@ -1832,11 +1904,11 @@ class MainActivity : AppCompatActivity() {
     // Procesamiento
     // =====================================================================
 
-    private fun process(previewMs: Long?, then: (Rendered) -> Unit) {
+    private fun process(previewMs: Long?, bakeMaster: Boolean = true, then: (Rendered) -> Unit) {
         val a = audio ?: return
         val st = semitones()
         val ratio = timeRatio()
-        val out = buildOutSettings(a, ratio, previewMs) ?: return
+        val out = buildOutSettings(a, ratio, previewMs, bakeMaster) ?: return
 
         // El volumen general no exige separar pistas; solo los volúmenes por pista
         val gainsDefault = out.gains.all { it == 1f }
@@ -1936,7 +2008,10 @@ class MainActivity : AppCompatActivity() {
                         val env = Envelope.fromFile(sep.files[0], StemSeparator.SAMPLE_RATE, 2)
                         onsetDrums = Envelope.onsetFunction(env)
                         envDrums = env
-                        ui.post { refreshButtons() }
+                        ui.post {
+                            if (autoAlignPhase()) setStatus("Alineación afinada con la batería.")
+                            refreshButtons()
+                        }
                     } catch (_: Throwable) {
                     }
                 }
@@ -1972,7 +2047,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyAndPlay(previewMs: Long?) {
-        process(previewMs) { r ->
+        process(previewMs, bakeMaster = false) { r ->
+            player.gain = sliderMaster.value / 100f
             // Si ya sonaba el mismo fragmento, continúa donde iba; si cambió, empieza desde su inicio
             val startMs = if (player.isActive && r.rangeKey == playingRangeKey) player.positionMs() else 0L
             playingRangeKey = r.rangeKey

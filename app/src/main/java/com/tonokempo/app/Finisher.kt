@@ -41,12 +41,12 @@ object Finisher {
      * Cambia el volumen de PCM 16 bits (en el mismo arreglo). Por debajo del 80 % del máximo es lineal;
      * por encima, un limitador suave evita la distorsión dura cuando se sube más de 100 %.
      */
-    fun applyGain(pcm: ByteArray, gain: Float) {
+    fun applyGain(pcm: ByteArray, gain: Float, length: Int = pcm.size) {
         if (gain == 1f) return
         val knee = 0.8f
         val room = 1f - knee
         var i = 0
-        while (i + 1 < pcm.size) {
+        while (i + 1 < length) {
             val v = (pcm[i].toInt() and 0xFF) or (pcm[i + 1].toInt() shl 8)
             var x = v / 32768f * gain
             val a = abs(x)

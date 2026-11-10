@@ -73,6 +73,7 @@ object BeatTracker {
         audio: DecodedAudio,
         meters: IntArray,
         useDbn: Boolean,
+        snapInteger: Boolean,
         cancel: AtomicBoolean,
         onProgress: (Float) -> Unit
     ): BeatAnalysis {
@@ -136,19 +137,25 @@ object BeatTracker {
 
         val beatProb = FloatArray(frames) { sigmoid(beatLogits[it]) }
         val downProb = FloatArray(frames) { sigmoid(downLogits[it]) }
-        return decode(beatProb, downProb, meters, useDbn)
+        return decode(beatProb, downProb, meters, useDbn, snapInteger)
     }
 
     /**
      * Calcula golpes y compases a partir de las probabilidades. Se puede repetir sin volver a correr el modelo.
      * [useDbn] = false: picos simples del modelo (fiel a lo que oye). true: seguimiento con tempo restringido.
      */
-    fun decode(beatProb: FloatArray, downProb: FloatArray, meters: IntArray, useDbn: Boolean): BeatAnalysis {
+    fun decode(
+        beatProb: FloatArray,
+        downProb: FloatArray,
+        meters: IntArray,
+        useDbn: Boolean,
+        snapInteger: Boolean = true
+    ): BeatAnalysis {
         if (useDbn) {
             val r = DbnTracker.decode(beatProb, downProb, meters)
             if (r != null && r.frames.size >= 2) {
                 val beats = DoubleArray(r.frames.size) { r.frames[it] / FPS }
-                return assemble(beats, r.numbers, meters, beatProb, downProb)
+                return assemble(beats, r.numbers, meters, beatProb, downProb, snapInteger)
             }
         }
 
@@ -174,7 +181,7 @@ object BeatTracker {
             val est = estimateBeatsPerBar(isDown)
             meters.minByOrNull { abs(it - est) } ?: 4
         }
-        return assemble(beats, numberBeats(beats.size, isDown, meter), meters, beatProb, downProb)
+        return assemble(beats, numberBeats(beats.size, isDown, meter), meters, beatProb, downProb, snapInteger)
     }
 
     private fun assemble(
@@ -182,7 +189,8 @@ object BeatTracker {
         numbers: IntArray,
         meters: IntArray,
         beatProb: FloatArray,
-        downProb: FloatArray
+        downProb: FloatArray,
+        snapInteger: Boolean
     ): BeatAnalysis {
         val fit = fitGrid(beats)
         val period0 = fit?.first ?: (if (beats.size >= 3) medianInterval(beats) else 0.0)
@@ -193,7 +201,21 @@ object BeatTracker {
         val t0Guess = fit?.second ?: beats.firstOrNull() ?: 0.0
 
         // Se afina la rejilla para que sus puntos caigan sobre los picos de actividad del modelo
-        val (bpm, beatT0) = refineGrid(beatProb, period0, t0Guess)
+        val refined = refineGrid(beatProb, period0, t0Guess)
+        var bpm = refined.first
+        var beatT0 = refined.second
+
+        // Casi todas las canciones usan BPM enteros: si el entero más cercano encaja casi igual de bien, se usa ese
+        if (snapInteger) {
+            val n = Math.round(bpm).toDouble()
+            if (n >= 30.0 && abs(bpm - n) <= 0.5) {
+                val (phase, score) = bestPhase(beatProb, n, beatProb.size / FPS)
+                if (score >= 0.97 * refined.third) {
+                    bpm = n
+                    beatT0 = phase
+                }
+            }
+        }
         val (meter, downT0) = chooseMeterAndDownbeat(downProb, beatT0, 60.0 / bpm, meters)
         return BeatAnalysis(beats, numbers, bpm, meter, downT0, beatT0, beatProb, downProb)
     }
@@ -287,7 +309,7 @@ object BeatTracker {
      * Busca los BPM (cerca de [period0]) y la fase que hacen que una rejilla perfectamente regular
      * pase por los picos de probabilidad de golpe en toda la canción. Es más robusto que fiarse de golpes sueltos.
      */
-    private fun refineGrid(beatProb: FloatArray, period0: Double, t0Guess: Double): Pair<Double, Double> {
+    private fun refineGrid(beatProb: FloatArray, period0: Double, t0Guess: Double): Triple<Double, Double, Double> {
         val duration = beatProb.size / FPS
         val bpm0 = 60.0 / period0
         var bestScore = -1.0
@@ -312,20 +334,50 @@ object BeatTracker {
             bpm += 0.02
         }
 
-        // Afinado de la fase a 2 ms
+        // Afinado de la fase a 2 ms con los BPM elegidos
         val step = 60.0 / bestBpm
         var d = bestT0 - 0.012
         var bestD = bestT0
         var bestSc = -1.0
         while (d <= bestT0 + 0.012) {
-            val sc = gridScore(beatProb, ((d % step) + step) % step, step, duration)
+            val ph = ((d % step) + step) % step
+            val sc = gridScore(beatProb, ph, step, duration)
+            if (sc > bestSc) {
+                bestSc = sc
+                bestD = ph
+            }
+            d += 0.002
+        }
+        return Triple(bestBpm, bestD, bestSc)
+    }
+
+    /** Mejor fase (y su puntuación) de una rejilla con unos BPM fijos. */
+    private fun bestPhase(beatProb: FloatArray, bpm: Double, duration: Double): Pair<Double, Double> {
+        val step = 60.0 / bpm
+        var bestD = 0.0
+        var bestSc = -1.0
+        var d = 0.0
+        while (d < step) {
+            val sc = gridScore(beatProb, d, step, duration)
             if (sc > bestSc) {
                 bestSc = sc
                 bestD = d
             }
-            d += 0.002
+            d += 0.01
         }
-        return bestBpm to (((bestD % step) + step) % step)
+        var fine = bestD - 0.012
+        var fineD = bestD
+        var fineSc = -1.0
+        while (fine <= bestD + 0.012) {
+            val ph = ((fine % step) + step) % step
+            val sc = gridScore(beatProb, ph, step, duration)
+            if (sc > fineSc) {
+                fineSc = sc
+                fineD = ph
+            }
+            fine += 0.002
+        }
+        return fineD to fineSc
     }
 
     /**
