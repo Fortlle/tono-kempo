@@ -10,7 +10,7 @@ import kotlin.math.min
 /** Envolvente de amplitud con una muestra por milisegundo, para dibujar la onda y buscar ataques. */
 object Envelope {
 
-    /** Pico absoluto de cada milisegundo (0..1, normalizado al máximo), tomando el mayor de los canales. */
+    /** Pico absoluto de cada milisegundo (0..1 del máximo posible), tomando el mayor de los canales. */
     fun build(pcm: ByteArray, sampleRate: Int, channels: Int): FloatArray {
         val frames = pcm.size / (2 * channels)
         val ms = (frames.toLong() * 1000L / sampleRate).toInt() + 1
@@ -26,9 +26,6 @@ object Envelope {
             val f = v / 32768f
             if (f > out[m]) out[m] = f
         }
-        var mx = 0f
-        for (v in out) if (v > mx) mx = v
-        if (mx > 0.02f) for (i in out.indices) out[i] = min(1f, out[i] / mx)
         return out
     }
 

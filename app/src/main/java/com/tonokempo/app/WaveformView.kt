@@ -20,11 +20,9 @@ import kotlin.math.min
  */
 class WaveformView(context: Context) : View(context) {
 
-    var env: FloatArray? = null
-        set(v) {
-            field = v
-            invalidate()
-        }
+    /** Cantidad de milisegundos con datos y función que da la altura (0..1) de cada uno. */
+    var envLength = 0
+    var envFn: ((Int) -> Float)? = null
     var durationSec = 0.0
     var windowSec = 6.0
     var viewStart = 0.0
@@ -118,8 +116,8 @@ class WaveformView(context: Context) : View(context) {
 
         canvas.drawLine(0f, mid, w.toFloat(), mid, axisPaint)
 
-        val e = env
-        if (e != null) {
+        val fn = envFn
+        if (fn != null && envLength > 0) {
             for (x in 0 until w) {
                 val a = t0 + x * dt
                 val b = a + dt
@@ -127,7 +125,10 @@ class WaveformView(context: Context) : View(context) {
                 var i1 = ceil(b * 1000).toInt()
                 if (i1 <= i0) i1 = i0 + 1
                 var m = 0f
-                for (i in i0 until min(e.size, i1)) if (e[i] > m) m = e[i]
+                for (i in i0 until min(envLength, i1)) {
+                    val v = fn(i)
+                    if (v > m) m = v
+                }
                 if (m > 0f) {
                     val half = m * amp
                     canvas.drawLine(x.toFloat(), mid - half, x.toFloat(), mid + half, wavePaint)

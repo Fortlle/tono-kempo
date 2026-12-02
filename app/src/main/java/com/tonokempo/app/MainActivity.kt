@@ -138,9 +138,10 @@ class MainActivity : AppCompatActivity() {
     // Onda y sincronía
     private var envMix: FloatArray? = null
     private var onsetMix: FloatArray? = null
-    @Volatile private var envDrums: FloatArray? = null
+    private var mixPeak = 1f
+    @Volatile private var stemEnvs: Array<FloatArray>? = null
     @Volatile private var onsetDrums: FloatArray? = null
-    private var showDrums = false
+    private var waveGains = floatArrayOf(1f, 1f, 1f, 1f)
     private var markerSec: Double? = null
     private var lastSync: SyncInfo? = null
     private val extraSegs = ArrayList<TempoSeg>()
@@ -194,7 +195,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSetOne: MaterialButton
     private lateinit var btnNewSeg: MaterialButton
     private lateinit var btnClearMarker: MaterialButton
-    private lateinit var btnWaveSource: MaterialButton
     private lateinit var btnAnalyze: MaterialButton
     private lateinit var btnAdjust: MaterialButton
     private lateinit var txtSyncReport: TextView
@@ -808,7 +808,7 @@ class MainActivity : AppCompatActivity() {
         // ---- Gráfica de sincronía ----
         root.addView(card("Gráfica de sincronía") {
             addView(
-                muted("Arrastra para moverte, pellizca para acercar o alejar y toca para poner un marcador. Las líneas son los clics del metrónomo (las gruesas, el acento); deben caer sobre los golpes de la música."),
+                muted("Arrastra para moverte, pellizca para acercar o alejar y toca para poner un marcador. Las líneas son los clics del metrónomo (las gruesas, el acento); deben caer sobre los golpes de la música. La onda refleja el volumen general y, con las pistas separadas, el de cada pista: si solo dejas la batería, solo ves la batería."),
                 lp(4)
             )
             waveView = WaveformView(this@MainActivity)
@@ -822,6 +822,7 @@ class MainActivity : AppCompatActivity() {
                 0xFF7B1FA2.toInt(),
                 withAlpha(themeColor(waveView, MR.attr.colorOutline), 120)
             )
+            waveView.envFn = { i -> displayEnvAt(i) }
             waveView.onMarkerChange = { t ->
                 markerSec = t
                 updateMarkerText()
@@ -835,12 +836,6 @@ class MainActivity : AppCompatActivity() {
             zoomRow.addView(tonalButton("Alejar") { waveView.zoom(0.5) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
             zoomRow.addView(tonalButton("Acercar") { waveView.zoom(2.0) },
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
-            btnWaveSource = tonalButton("Ver: mezcla") {
-                showDrums = !showDrums
-                updateWaveSource()
-            }
-            zoomRow.addView(btnWaveSource,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
             addView(zoomRow, lp(8))
 
@@ -1169,8 +1164,6 @@ class MainActivity : AppCompatActivity() {
         btnClearMarker.isEnabled = hasMarker
         btnAnalyze.isEnabled = analyzed && !busy
         btnAdjust.isEnabled = (lastSync?.report?.usable == true) && !busy
-        btnWaveSource.isEnabled = envDrums != null
-        btnWaveSource.text = if (showDrums && envDrums != null) "Ver: batería" else "Ver: mezcla"
         btnPause.isEnabled = player.isActive
         btnStop.isEnabled = player.isActive
         sliderPos.isEnabled = player.isActive
@@ -1323,13 +1316,12 @@ class MainActivity : AppCompatActivity() {
         playingRendered = null
         envMix = null
         onsetMix = null
-        envDrums = null
+        stemEnvs = null
         onsetDrums = null
-        showDrums = false
         markerSec = null
         lastSync = null
         extraSegs.clear()
-        waveView.env = null
+        waveView.envLength = 0
         waveView.marker = Double.NaN
         txtShift.text = "0"
         txtTempo.text = "Sin detectar."
@@ -1361,7 +1353,9 @@ class MainActivity : AppCompatActivity() {
                     txtFile.text = "$name\n${decoded.sampleRate} Hz · ${if (decoded.channels == 1) "mono" else "estéreo"} · ${fmtTime(decoded.durationMs.toInt())}"
                     waveView.durationSec = decoded.durationMs / 1000.0
                     waveView.viewStart = 0.0
-                    waveView.env = env
+                    mixPeak = maxOf(0.001f, env.maxOrNull() ?: 1f)
+                    waveView.envLength = env.size
+                    waveView.invalidate()
                     setPosRange(1, 0)
                     txtPos.text = "0:00 / ${fmtTime(decoded.durationMs.toInt())}"
                     setBusy(false, "Listo. Elige el tono y pulsa Reproducir.")
@@ -1546,6 +1540,8 @@ class MainActivity : AppCompatActivity() {
         val a = audio
         val g = if (a != null) computeGrid(a) else null
         val ratio = timeRatio()
+        val v = volSliders.map { if (stemsMode) it.value / 100f else 1f }
+        waveGains = floatArrayOf(v[1], v[2], v[3], v[0])
         val shift = phaseMs / 1000.0 / ratio
         waveView.setGrid(g?.times?.let { t -> DoubleArray(t.size) { t[it] + shift } }, g?.accent)
         waveView.setSegments(
@@ -1554,12 +1550,26 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun currentEnv(): FloatArray? = if (showDrums && envDrums != null) envDrums else envMix
-    private fun currentOnset(): FloatArray? = if (showDrums && onsetDrums != null) onsetDrums else onsetMix
+    /** Para medir y ajustar al ataque se prefiere la batería (si ya se separó); si no, la mezcla. */
+    private fun currentOnset(): FloatArray? = onsetDrums ?: onsetMix
 
-    private fun updateWaveSource() {
-        waveView.env = currentEnv()
-        refreshButtons()
+    /** Altura de la onda en el milisegundo [i], según el volumen general y el de cada pista. */
+    private fun displayEnvAt(i: Int): Float {
+        val mixE = envMix ?: return 0f
+        val master = if (::sliderMaster.isInitialized) sliderMaster.value / 100f else 1f
+        val se = stemEnvs
+        val raw = if (se != null && stemsMode) {
+            var sum = 0f
+            for (k in 0 until 4) {
+                val e = se[k]
+                if (i < e.size) {
+                    val x = e[i] * waveGains[k]
+                    sum += x * x
+                }
+            }
+            kotlin.math.sqrt(sum)
+        } else if (i < mixE.size) mixE[i] else 0f
+        return min(1f, raw * master / mixPeak)
     }
 
     private fun updateMarkerText() {
@@ -1719,7 +1729,7 @@ class MainActivity : AppCompatActivity() {
         val times = DoubleArray(g.baseCount) { g.times[it] + phaseOrig }
         val r = SyncAnalyzer.analyze(onset, times)
         lastSync = SyncInfo(r, g.kA, g.step, g.anchor + phaseOrig)
-        val source = if (showDrums && onsetDrums != null) "la batería" else "la mezcla"
+        val source = if (onsetDrums != null) "la batería" else "la mezcla"
         txtSyncReport.text = if (!r.usable) {
             "Solo ${r.matched} de ${r.clicks} clics tienen un ataque claro cerca, usando $source. " +
                 "No alcanza para medir con confianza: guíate por la gráfica o separa las pistas para medir sobre la batería."
@@ -2003,13 +2013,14 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 // Con las pistas listas, la batería sirve para ver y medir los ataques con más claridad
-                if (envDrums == null) {
+                if (stemEnvs == null) {
                     try {
-                        val env = Envelope.fromFile(sep.files[0], StemSeparator.SAMPLE_RATE, 2)
-                        onsetDrums = Envelope.onsetFunction(env)
-                        envDrums = env
+                        val list = sep.files.map { Envelope.fromFile(it, StemSeparator.SAMPLE_RATE, 2) }
+                        onsetDrums = Envelope.onsetFunction(list[0])
+                        stemEnvs = list.toTypedArray()
                         ui.post {
                             if (autoAlignPhase()) setStatus("Alineación afinada con la batería.")
+                            waveView.invalidate()
                             refreshButtons()
                         }
                     } catch (_: Throwable) {
