@@ -1,15 +1,22 @@
 # Tono Kempo
 
-App Android para cambiar el tono de audios en semitonos.
+Copyright (C) 2026 Fortlle
 
-Usa:
-- Rubber Band Library (GPL v2 o posterior) para cambiar el tono.
-- Kempo (Apache-2.0), motor alterno de tono.
-- ONNX Runtime (MIT) y el modelo HT-Demucs en formato ONNX (MIT, de StemSplit / Meta AI)
-  para separar pistas. El modelo se descarga la primera vez desde Hugging Face.
-- Beat This! (MIT, Institute of Computational Perception, JKU Linz) en formato ONNX para
-  detectar tempo y golpes. El modelo se descarga la primera vez desde Hugging Face.
+Este programa es software libre: puedes redistribuirlo y modificarlo bajo los términos de la
+Licencia Pública General de GNU, versión 3 o (a tu elección) cualquier versión posterior
+(GPL-3.0-or-later). El texto completo está en el archivo LICENSE.
 
-Por usar Rubber Band, este proyecto debe distribuirse bajo la GPL v2 o posterior
-con su código fuente disponible. Agrega un archivo LICENSE con el texto de la GPL
-(en GitHub: Add file > Create new file > nombre "LICENSE" > botón "Choose a license template").
+## Componentes de terceros
+
+Código que se enlaza con la app:
+- Rubber Band Library: GPL v2 o posterior. Se descarga y compila al construir la app.
+- Kempo: Apache-2.0.
+- ONNX Runtime: MIT.
+- AndroidX y Material Components: Apache-2.0.
+
+Modelos que la app descarga al usarla (no están en este repositorio):
+- HT-Demucs en formato ONNX, para separar pistas: MIT.
+- Beat This! en formato ONNX, para detectar tempo: MIT.
+
+Por usar Rubber Band, cualquier versión de esta app que se distribuya debe ofrecer también su código
+fuente bajo la misma licencia.

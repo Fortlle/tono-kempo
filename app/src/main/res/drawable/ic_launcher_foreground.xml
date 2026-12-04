@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Una onda de sonido hecha de cinco barras: las de colores son las pistas (voz, batería, bajo, otros); la blanca, la canción. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#4CDADA" android:pathData="M24,46a4,4 0 0 1 8,0V62a4,4 0 0 1 -8,0z" />
+    <path android:fillColor="#FFC857" android:pathData="M37,36a4,4 0 0 1 8,0V72a4,4 0 0 1 -8,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M50,26a4,4 0 0 1 8,0V82a4,4 0 0 1 -8,0z" />
+    <path android:fillColor="#FF7A7A" android:pathData="M63,40a4,4 0 0 1 8,0V68a4,4 0 0 1 -8,0z" />
+    <path android:fillColor="#B39DDB" android:pathData="M76,48a4,4 0 0 1 8,0V60a4,4 0 0 1 -8,0z" />
+</vector>
