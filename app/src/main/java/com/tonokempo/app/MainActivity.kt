@@ -565,6 +565,39 @@ class MainActivity : AppCompatActivity() {
         return frame
     }
 
+    /** Cabecera de página: el logo junto al título y la descripción. */
+    private fun header(title: String, subtitle: String, logoDp: Int): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_logo)
+            contentDescription = "Logo de Tono Kempo"
+        }
+        row.addView(logo, LinearLayout.LayoutParams(dp(logoDp), dp(logoDp)).apply { marginEnd = dp(12) })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(text(title, MR.style.TextAppearance_Material3_HeadlineMedium))
+        col.addView(muted(subtitle))
+        row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return row
+    }
+
+    @Suppress("DEPRECATION")
+    private fun appVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (_: Exception) {
+        ""
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            setStatus("No se pudo abrir el navegador.")
+        }
+    }
+
     private fun page(content: LinearLayout): View = ScrollView(this).apply { addView(content) }
 
     private fun pageRoot(): LinearLayout = LinearLayout(this).apply {
@@ -577,8 +610,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildTonePage(): View {
         val root = pageRoot()
 
-        root.addView(text("Tono Kempo", MR.style.TextAppearance_Material3_HeadlineMedium))
-        root.addView(muted("Cambia el tono y la velocidad de una canción, con metrónomo opcional"))
+        root.addView(header("Tono Kempo", "Cambia el tono y la velocidad de una canción, con metrónomo opcional", 56))
 
         // ---- Canción ----
         root.addView(card("Canción") {
@@ -712,6 +744,30 @@ class MainActivity : AppCompatActivity() {
         secRange = rSec
         root.addView(rCard, lp(12))
 
+        // ---- Acerca de ----
+        root.addView(card("Acerca de") {
+            val row = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val logo = ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_logo)
+                contentDescription = "Logo de Tono Kempo"
+            }
+            row.addView(logo, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(12) })
+            val col = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(text("Tono Kempo", MR.style.TextAppearance_Material3_TitleSmall))
+            col.addView(muted("Versión ${appVersion()}"))
+            col.addView(muted("Software libre, GPL v3 o posterior"))
+            row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(row, lp(10))
+            addView(
+                muted("Usa Rubber Band, Kempo, ONNX Runtime, HT-Demucs y Beat This!, cada uno con su propia licencia."),
+                lp(10)
+            )
+            addView(outlinedButton("Ver el código fuente") { openUrl("https://github.com/Fortlle/tono-kempo") }, lp(10))
+        }, lp(12))
+
         return page(root)
     }
 
@@ -720,8 +776,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildTempoPage(): View {
         val root = pageRoot()
 
-        root.addView(text("Tempo", MR.style.TextAppearance_Material3_HeadlineMedium))
-        root.addView(muted("Detecta el tempo, cámbialo y revisa en la gráfica que el metrónomo cae sobre la música"))
+        root.addView(header("Tempo", "Detecta el tempo, cámbialo y revisa en la gráfica que el metrónomo cae sobre la música", 44))
 
         // ---- Tempo ----
         root.addView(card("Tempo") {

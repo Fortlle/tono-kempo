@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.TonoKempo" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Base.Theme.TonoKempo" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/tk_primary</item>
         <item name="colorOnPrimary">@color/tk_on_primary</item>
         <item name="colorPrimaryContainer">@color/tk_primary_container</item>
@@ -18,4 +18,6 @@
         <item name="android:colorBackground">@color/tk_surface</item>
         <item name="colorOnBackground">@color/tk_on_surface</item>
     </style>
+
+    <style name="Theme.TonoKempo" parent="Base.Theme.TonoKempo" />
 </resources>

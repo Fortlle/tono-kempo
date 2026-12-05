@@ -5,5 +5,9 @@ local.properties
 .idea/
 *.iml
 .DS_Store
+# Llaves de firma: nunca se suben al repositorio
+*.jks
+*.keystore
+*.b64
 # Lo descarga el workflow de GitHub Actions
 app/src/main/cpp/rubberband/
